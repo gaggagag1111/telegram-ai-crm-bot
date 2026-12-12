@@ -146,10 +146,23 @@ def main_menu():
     return markup
 
 
+def cancel_menu():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
+    markup.add("Отмена")
+    return markup
+
+
 def niche_menu():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
     markup.add("СТО / Авто", "Стоматология")
     markup.add("Ремонт телефонов", "Фитнес-студия")
+    markup.add("Отмена")
+    return markup
+
+
+def ai_cta_markup():
+    markup = types.InlineKeyboardMarkup()
+    markup.add(types.InlineKeyboardButton("Оставить заявку", callback_data="quick_order"))
     return markup
 
 
@@ -210,6 +223,12 @@ def send_export(message):
         bot.send_document(message.chat.id, f, caption=f"Выгрузка базы: {count} заявок (открывается в Excel).")
 
 
+@bot.callback_query_handler(func=lambda call: call.data == "quick_order")
+def handle_quick_order(call):
+    bot.answer_callback_query(call.id)
+    ask_car(call.message)
+
+
 @bot.callback_query_handler(func=lambda call: call.data.startswith("st_"))
 def handle_status(call):
     _, oid_str, new_status = call.data.split("_", 2)
@@ -267,19 +286,26 @@ def choose_niche_step(message):
 
 
 def ask_ai_question_step(message):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Вернулись в главное меню.", reply_markup=main_menu())
+        return
     niche = message.text if message.text in NICHES else "СТО / Авто"
     msg = bot.send_message(
         message.chat.id,
         f"Выбрана ниша: {niche}.\nНапишите любой вопрос клиента:",
-        reply_markup=types.ReplyKeyboardRemove()
+        reply_markup=cancel_menu()
     )
     bot.register_next_step_handler(msg, answer_ai_step, niche)
 
 
 def answer_ai_step(message, niche):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Вернулись в главное меню.", reply_markup=main_menu())
+        return
     bot.send_chat_action(message.chat.id, "typing")
     reply = ask_ai_manager(niche, message.text or "Привет")
-    bot.send_message(message.chat.id, reply, reply_markup=main_menu())
+    bot.send_message(message.chat.id, reply, reply_markup=ai_cta_markup())
+    bot.send_message(message.chat.id, "Выберите следующее действие:", reply_markup=main_menu())
 
 
 @bot.message_handler(func=lambda m: m.text == "Калькулятор по курсу")
@@ -287,12 +313,15 @@ def ask_usd(message):
     msg = bot.send_message(
         message.chat.id,
         "Введите сумму в долларах (например: 150) — пересчитаю в гривны по официальному курсу НБУ на сегодня:",
-        reply_markup=types.ReplyKeyboardRemove()
+        reply_markup=cancel_menu()
     )
     bot.register_next_step_handler(msg, calc_usd)
 
 
 def calc_usd(message):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Вернулись в главное меню.", reply_markup=main_menu())
+        return
     try:
         usd = float(message.text.replace(",", ".").strip())
         rate = get_usd_rate()
@@ -314,16 +343,20 @@ def ask_car(message):
     msg = bot.send_message(
         message.chat.id,
         "Шаг 1 из 2. Напишите, какая услуга вас интересует:",
-        reply_markup=types.ReplyKeyboardRemove()
+        reply_markup=cancel_menu()
     )
     bot.register_next_step_handler(msg, ask_phone)
 
 
 def ask_phone(message):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Оформление заявки отменено.", reply_markup=main_menu())
+        return
     car_info = message.text or "Не указано"
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
     btn = types.KeyboardButton("Отправить свой номер", request_contact=True)
     markup.add(btn)
+    markup.add("Отмена")
     msg = bot.send_message(
         message.chat.id,
         "Шаг 2 из 2. Нажмите кнопку ниже, чтобы передать ваш номер телефона:",
@@ -333,6 +366,9 @@ def ask_phone(message):
 
 
 def finish_order(message, car_info):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Оформление заявки отменено.", reply_markup=main_menu())
+        return
     if message.contact:
         phone = message.contact.phone_number
     else:
