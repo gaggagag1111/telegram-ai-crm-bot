@@ -3,7 +3,7 @@ import csv
 import json
 import sqlite3
 import requests
-from datetime import datetime
+from datetime import datetime, timedelta
 import telebot
 from telebot import types
 
@@ -101,7 +101,8 @@ def export_csv(filename="orders.csv"):
 
 def get_usd_rate():
     url = "https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json"
-    data = requests.get(url, timeout=5).json()
+    headers = {"User-Agent": "Mozilla/5.0"}
+    data = requests.get(url, headers=headers, timeout=5).json()
     for item in data:
         if item["cc"] == "USD":
             return float(item["rate"])
@@ -149,6 +150,16 @@ def main_menu():
 def cancel_menu():
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
     markup.add("Отмена")
+    return markup
+
+
+def time_slots_menu():
+    markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
+    today = datetime.now()
+    for day in range(2):
+        date_str = (today + timedelta(days=day)).strftime("%d.%m")
+        markup.add(f"{date_str} (10:00)", f"{date_str} (14:00)", f"{date_str} (17:00)")
+    markup.add("Любое время", "Отмена")
     return markup
 
 
@@ -248,7 +259,7 @@ def handle_status(call):
 def start(message):
     bot.send_message(
         message.chat.id,
-        "Добро пожаловать! Это демо-бот с AI-менеджером, базой и выгрузкой в Excel.\nВыберите действие ниже:",
+        "Добро пожаловать! Это демо-бот с AI-менеджером, записью по времени, базой и выгрузкой в Excel.\nВыберите действие ниже:",
         reply_markup=main_menu()
     )
 
@@ -342,27 +353,41 @@ def calc_usd(message):
 def ask_car(message):
     msg = bot.send_message(
         message.chat.id,
-        "Шаг 1 из 2. Напишите, какая услуга вас интересует:",
+        "Шаг 1 из 3. Напишите, какая услуга вас интересует:",
         reply_markup=cancel_menu()
     )
-    bot.register_next_step_handler(msg, ask_phone)
+    bot.register_next_step_handler(msg, ask_time)
 
 
-def ask_phone(message):
+def ask_time(message):
     if message.text == "Отмена":
         bot.send_message(message.chat.id, "Оформление заявки отменено.", reply_markup=main_menu())
         return
     car_info = message.text or "Не указано"
+    msg = bot.send_message(
+        message.chat.id,
+        "Шаг 2 из 3. Выберите удобную дату и время (или напишите свой вариант):",
+        reply_markup=time_slots_menu()
+    )
+    bot.register_next_step_handler(msg, ask_phone, car_info)
+
+
+def ask_phone(message, car_info):
+    if message.text == "Отмена":
+        bot.send_message(message.chat.id, "Оформление заявки отменено.", reply_markup=main_menu())
+        return
+    chosen_time = message.text or "Любое время"
+    full_info = f"{car_info} | Время: {chosen_time}"
     markup = types.ReplyKeyboardMarkup(resize_keyboard=True, one_time_keyboard=True)
     btn = types.KeyboardButton("Отправить свой номер", request_contact=True)
     markup.add(btn)
     markup.add("Отмена")
     msg = bot.send_message(
         message.chat.id,
-        "Шаг 2 из 2. Нажмите кнопку ниже, чтобы передать ваш номер телефона:",
+        "Шаг 3 из 3. Нажмите кнопку ниже, чтобы передать ваш номер телефона:",
         reply_markup=markup
     )
-    bot.register_next_step_handler(msg, finish_order, car_info)
+    bot.register_next_step_handler(msg, finish_order, full_info)
 
 
 def finish_order(message, car_info):
